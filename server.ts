@@ -528,8 +528,8 @@ app.post('/api/research', async (req, res) => {
 
   const ai = new GoogleGenAI({ apiKey, httpOptions: { headers: { 'User-Agent': 'aistudio-build' } } });
   const researchInput = context?.trim()
-    ? `Research the user's question using current, reliable web sources. Provide a clear synthesis, distinguish facts from uncertainty, and cite important claims. User question: ${query.trim()}\\nAdditional context: ${context.trim()}`
-    : `Research the user's question using current, reliable web sources. Provide a clear synthesis, distinguish facts from uncertainty, and cite important claims. User question: ${query.trim()}`;
+    ? `Research the user's question using current, reliable web sources. Provide a clear synthesis, distinguish facts from uncertainty, and cite important claims. For requests about people, use only information clearly available from public sources and relevant to the request; do not infer sensitive personal traits or provide home addresses, private contact details, credentials, or private communications. If several people share a name and identity cannot be confirmed, clearly explain the ambiguity instead of combining their details. User question: ${query.trim()}\\nAdditional context: ${context.trim()}`
+    : `Research the user's question using current, reliable web sources. Provide a clear synthesis, distinguish facts from uncertainty, and cite important claims. For requests about people, use only information clearly available from public sources and relevant to the request; do not infer sensitive personal traits or provide home addresses, private contact details, credentials, or private communications. If several people share a name and identity cannot be confirmed, clearly explain the ambiguity instead of combining their details. User question: ${query.trim()}`;
 
   try {
     const interaction = await ai.interactions.create({
