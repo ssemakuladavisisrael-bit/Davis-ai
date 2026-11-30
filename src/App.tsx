@@ -426,7 +426,14 @@ Guidelines:
     const explicitResearch = /\b(search (the )?web|search online|look up|find online|browse (the )?web|research (this|the|about)|find out (more )?about|what can you find about|gather information about)\b/.test(text);
     const currentInformation = /\b(latest|today|current|recent|this week|breaking news|news about|2026 updates)\b/.test(text);
     const personOrOrganisationLookup = /\b(who is|background on|information about|profile of|tell me about|find everything about|find all public information about|publicly available information about)\b/.test(text);
-    return explicitResearch || currentInformation || personOrOrganisationLookup;
+    // A short name-only query (e.g. "Ssemakula Davis Israel") should trigger
+    // public people research instead of being treated as a greeting or introduction.
+    const words = message.trim().replace(/[.,!?;:]+$/g, '').split(/\s+/);
+    const nameOnlyLookup = words.length >= 2 && words.length <= 5
+      && words.every((word) => /^[A-Za-z][A-Za-z'-]*$/.test(word))
+      && /^[A-Z]/.test(words[0])
+      && words.filter((word) => /^[A-Z]/.test(word)).length >= 2;
+    return explicitResearch || currentInformation || personOrOrganisationLookup || nameOnlyLookup;
   };
 
   // Main message send logic
