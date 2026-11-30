@@ -558,7 +558,25 @@ app.post('/api/research', async (req, res) => {
     res.json({ text, sources: sources.slice(0, 12), model: 'gemini-3.8-flash', grounded: true });
   } catch (error: any) {
     console.error('Research error:', error);
-    res.status(500).json({ error: formatGeminiError(error) });
+    const rawMessage = String(error?.message || error || '');
+    const statusCode = Number(error?.status || error?.statusCode || 0);
+    const isQuotaOrRateLimit = statusCode === 429
+      || /\\b429\\b|too_many_requests|resource_exhausted|quota/i.test(rawMessage);
+
+    if (isQuotaOrRateLimit) {
+      const retryAfterHeader = error?.headers?.['retry-after']
+        || error?.headers?.get?.('retry-after');
+      const retryAfterSeconds = Number(retryAfterHeader);
+      if (Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0) {
+        res.setHeader('Retry-After', String(Math.min(retryAfterSeconds, 300)));
+      }
+      res.status(429).json({
+        error: 'Davis AI web research has reached its current provider limit. Your regular chat is still available. Please try this research request again later.',
+      });
+      return;
+    }
+
+    res.status(502).json({ error: formatGeminiError(error) });
   }
 });
 
