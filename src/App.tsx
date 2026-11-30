@@ -425,8 +425,7 @@ Guidelines:
     const text = message.toLowerCase().trim();
     const explicitResearch = /\b(search (the )?web|search online|look up|find online|browse (the )?web|research (this|the|about)|find out (more )?about|what can you find about|gather information about)\b/.test(text);
     const currentInformation = /\b(latest|today|current|recent|this week|breaking news|news about|2026 updates)\b/.test(text);
-    const personOrOrganisationLookup = /\b(who is|background on|information about|profile of|tell me about)\b/.test(text)
-      && /\b(person|people|founder|ceo|company|organisation|organization|business|public figure|professional)\b/.test(text);
+    const personOrOrganisationLookup = /\b(who is|background on|information about|profile of|tell me about|find everything about|find all public information about|publicly available information about)\b/.test(text);
     return explicitResearch || currentInformation || personOrOrganisationLookup;
   };
 
