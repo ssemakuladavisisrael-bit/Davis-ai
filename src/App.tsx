@@ -27,6 +27,7 @@ import { VideoStudio } from './components/VideoStudio';
 import { PromptImportModal } from './components/PromptImportModal';
 import { ImageStudio } from './components/ImageStudio';
 import type { ImportedVideoConfig } from './components/PromptImportModal';
+import { supabase, ensureDavisUser } from './lib/supabase';
 
 const STORAGE_KEY_CONVOS = 'davis_ai_conversations';
 const STORAGE_KEY_TONE = 'davis_ai_tone';
@@ -34,26 +35,11 @@ const STORAGE_KEY_CUSTOM_INSTR = 'davis_ai_custom_instruction';
 const STORAGE_KEY_MODEL = 'davis_ai_model';
 
 export default function App() {
-  const [conversations, setConversations] = useState<Conversation[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY_CONVOS);
-      if (saved) return JSON.parse(saved);
-    } catch (e) {
-      console.error('Failed to load conversations from storage:', e);
-    }
-    return [];
-  });
-
-  const [activeId, setActiveId] = useState<string | null>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY_CONVOS);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.length > 0) return parsed[0].id;
-      }
-    } catch {}
-    return null;
-  });
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [davisUserId, setDavisUserId] = useState<string | null>(null);
+  const [supabaseReady, setSupabaseReady] = useState(false);
+  const [supabaseError, setSupabaseError] = useState<string | null>(null);
 
   const [tone, setTone] = useState<PersonaTone>(() => {
     return (localStorage.getItem(STORAGE_KEY_TONE) as PersonaTone) || 'balanced';
@@ -115,14 +101,146 @@ export default function App() {
     checkHealth();
   }, []);
 
-  // Save conversations to localStorage
+  // Give every browser guest a stable Supabase identity, then load only that user's data.
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY_CONVOS, JSON.stringify(conversations));
-    } catch (e) {
-      console.error('Failed to save conversations:', e);
-    }
-  }, [conversations]);
+    let cancelled = false;
+    const initialiseDavisAccount = async () => {
+      try {
+        const user = await ensureDavisUser();
+        if (cancelled) return;
+        setDavisUserId(user.id);
+
+        const [{ data: conversationRows, error: conversationsError }, { data: messageRows, error: messagesError }, { data: settingsRow, error: settingsError }] = await Promise.all([
+          supabase.from('conversations').select('*').eq('user_id', user.id).order('updated_at', { ascending: false }),
+          supabase.from('messages').select('*').eq('user_id', user.id).order('created_at', { ascending: true }),
+          supabase.from('user_settings').select('*').eq('user_id', user.id).maybeSingle(),
+        ]);
+        if (conversationsError) throw conversationsError;
+        if (messagesError) throw messagesError;
+        if (settingsError) throw settingsError;
+        if (cancelled) return;
+
+        const messagesByConversation = new Map<string, Message[]>();
+        (messageRows || []).forEach((row: any) => {
+          const items = messagesByConversation.get(row.conversation_id) || [];
+          items.push({
+            id: row.id,
+            role: row.role,
+            content: row.content || '',
+            timestamp: Date.parse(row.created_at) || Date.now(),
+            isError: Boolean(row.is_error),
+          });
+          messagesByConversation.set(row.conversation_id, items);
+        });
+        const loaded = (conversationRows || []).map((row: any) => ({
+          id: row.id,
+          title: row.title || 'New Chat',
+          createdAt: Date.parse(row.created_at) || Date.now(),
+          updatedAt: Date.parse(row.updated_at) || Date.now(),
+          messages: messagesByConversation.get(row.id) || [],
+          systemInstruction: row.system_instruction || undefined,
+          temperature: row.temperature ?? undefined,
+        }));
+        setConversations(loaded);
+        setActiveId(null);
+        if (settingsRow) {
+          setTone(settingsRow.persona_tone || 'balanced');
+          setModel(settingsRow.model || 'gemini-3.1-flash-lite');
+          setCustomInstruction(settingsRow.custom_instruction || '');
+        }
+        // Discard legacy shared-browser chat storage; Supabase is now the source of truth.
+        localStorage.removeItem(STORAGE_KEY_CONVOS);
+        setSupabaseError(null);
+        setSupabaseReady(true);
+      } catch (error: any) {
+        console.error('Davis AI Supabase initialisation failed:', error);
+        if (!cancelled) {
+          setSupabaseError(error?.message || 'Could not connect to Davis AI cloud storage.');
+          setSupabaseReady(false);
+        }
+      }
+    };
+    initialiseDavisAccount();
+    return () => { cancelled = true; };
+  }, []);
+
+  // Persist conversations and messages under the authenticated guest/user ID.
+  useEffect(() => {
+    if (!supabaseReady || !davisUserId) return;
+    const timer = window.setTimeout(async () => {
+      try {
+        const conversationPayload = conversations.map((conversation) => ({
+          id: conversation.id,
+          user_id: davisUserId,
+          title: conversation.title,
+          system_instruction: conversation.systemInstruction || null,
+          temperature: conversation.temperature ?? null,
+          created_at: new Date(conversation.createdAt).toISOString(),
+          updated_at: new Date(conversation.updatedAt).toISOString(),
+        }));
+
+        const { data: existingConversations, error: existingConversationError } = await supabase
+          .from('conversations').select('id').eq('user_id', davisUserId);
+        if (existingConversationError) throw existingConversationError;
+        const currentConversationIds = new Set(conversations.map((item) => item.id));
+        const staleConversationIds = (existingConversations || []).map((item: any) => item.id).filter((id: string) => !currentConversationIds.has(id));
+        if (staleConversationIds.length) {
+          const { error } = await supabase.from('conversations').delete().eq('user_id', davisUserId).in('id', staleConversationIds);
+          if (error) throw error;
+        }
+        if (conversationPayload.length) {
+          const { error } = await supabase.from('conversations').upsert(conversationPayload);
+          if (error) throw error;
+        }
+
+        const messagePayload = conversations.flatMap((conversation) => conversation.messages.map((message) => ({
+          id: message.id,
+          conversation_id: conversation.id,
+          user_id: davisUserId,
+          role: message.role,
+          content: message.content,
+          created_at: new Date(message.timestamp).toISOString(),
+          is_error: Boolean(message.isError),
+        })));
+        const { data: existingMessages, error: existingMessageError } = await supabase
+          .from('messages').select('id').eq('user_id', davisUserId);
+        if (existingMessageError) throw existingMessageError;
+        const currentMessageIds = new Set(messagePayload.map((item) => item.id));
+        const staleMessageIds = (existingMessages || []).map((item: any) => item.id).filter((id: string) => !currentMessageIds.has(id));
+        if (staleMessageIds.length) {
+          const { error } = await supabase.from('messages').delete().eq('user_id', davisUserId).in('id', staleMessageIds);
+          if (error) throw error;
+        }
+        if (messagePayload.length) {
+          const { error } = await supabase.from('messages').upsert(messagePayload);
+          if (error) throw error;
+        }
+      } catch (error) {
+        console.error('Davis AI cloud save failed:', error);
+        setSupabaseError('Cloud save failed. Your latest changes may not be synced yet.');
+      }
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [conversations, supabaseReady, davisUserId]);
+
+  // Store personal preferences in the same isolated account.
+  useEffect(() => {
+    if (!supabaseReady || !davisUserId) return;
+    const timer = window.setTimeout(async () => {
+      const { error } = await supabase.from('user_settings').upsert({
+        user_id: davisUserId,
+        persona_tone: tone,
+        model,
+        custom_instruction: customInstruction,
+        updated_at: new Date().toISOString(),
+      });
+      if (error) {
+        console.error('Davis AI settings sync failed:', error);
+        setSupabaseError('Your settings could not be synced to the cloud.');
+      }
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [tone, model, customInstruction, supabaseReady, davisUserId]);
 
   // Save settings
   useEffect(() => {
@@ -174,9 +292,6 @@ export default function App() {
   }, [isStreaming, activeConversation?.messages]);
 
   const handleNewChat = () => {
-    if (activeConversation && activeConversation.messages.length === 0) {
-      return;
-    }
     const newId = `conv-${Date.now()}`;
     const newConv: Conversation = {
       id: newId,
@@ -817,6 +932,12 @@ Guidelines:
           <div className="mx-4 mb-2 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
             <Globe2 className="w-4 h-4 shrink-0" />
             <span><strong>Research mode:</strong> Davis AI will use current web information and include source links. Turn it off for normal chat.</span>
+          </div>
+        )}
+
+        {supabaseError && (
+          <div className="mx-4 mb-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+            {supabaseError}
           </div>
         )}
 
