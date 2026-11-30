@@ -344,7 +344,7 @@ Your goal is to help users with learning, coding, writing, brainstorming, and ev
 Guidelines:
 1. Always format responses with clean Markdown: headers, lists, and code blocks with language tags.
 2. Be honest when you are uncertain about something or when information is speculative.
-3. If asked about your identity, state that you are Davis AI, powered by Google Gemini.`;
+3. If asked about your identity, state that you are Davis AI. Do not claim to be made by or powered by a specific AI provider unless the server explicitly supplies that information.`;
 
     if (tone === 'creative') {
       base += `\nTone adjustment: Be particularly imaginative, expressive, vibrant, and engaging. Offer creative perspectives.`;
