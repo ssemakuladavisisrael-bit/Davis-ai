@@ -410,7 +410,7 @@ app.post('/api/chat', async (req, res) => {
             '**Decision supported:** ' + String(judge.decision_supported === true) +
             (judge.abstain === true ? '\n\n**Caution:** The judge recommends abstaining from a definitive conclusion.' : '')
           : reviewed + '\n\n---\n*The assessment step did not return valid structured results. The answer is not independently scored.*';
-        res.write('data: ' + JSON.stringify({ text: finalText, verification: { enabled: true, passes: 3 + usableCandidates.length, omega: true, universalPipeline: true, candidateCount: usableCandidates.length, judgeIncluded: Boolean(validJudge), webSearchAttempted: plan.needs_web_search === true } }) + '\\n\\n');
+        res.write('data: ' + JSON.stringify({ text: finalText, verification: { enabled: true, passes: 3 + usableCandidates.length, omega: true, universalPipeline: true, candidateCount: usableCandidates.length, judgeIncluded: Boolean(validJudge), webSearchAttempted: plan.needs_web_search === true } }) + '\n\n');
         res.write('data: [DONE]\n\n');
         res.end();
         streamedAnyChunk = true;
