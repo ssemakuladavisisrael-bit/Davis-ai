@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [feature/meridian-verified-reasoning]
+    branches: [feature/meridian-verified-reasoning, davis-ai-intelligence-upgrade]
 
 jobs:
   validate:
