@@ -340,18 +340,18 @@ app.post('/api/chat', async (req, res) => {
         }
 
         const candidateEvidence = usableCandidates
-          .map((candidate) => 'INDEPENDENT CANDIDATE ' + candidate.label + ':\\n' + candidate.answer)
-          .join('\\n\\n');
+          .map((candidate) => 'INDEPENDENT CANDIDATE ' + candidate.label + ':\n' + candidate.answer)
+          .join('\n\n');
         const reviewedResponse = await ai.models.generateContent({
           model: modelToUse,
           contents: [
             ...formattedContents,
             { role: 'user' as const, parts: [{ text: planContext +
-              '\\n\\n' + candidateEvidence +
-              '\\n\\nCompare every available candidate. Identify genuine agreement and disagreement; do not treat agreement as proof. Critique each against the task-specific rubric, resolve errors, and produce one corrected final answer. Re-run important calculations with codeExecution. For decision problems, calculate break-even thresholds and compare expected loss, worst case, and regret only when the inputs permit. For writing tasks, preserve the requested purpose and voice. For factual tasks, separate verified facts from uncertainty. Do not expose hidden chain-of-thought; provide a concise, auditable explanation of methods, evidence, assumptions, and conclusions.' }] },
+              '\n\n' + candidateEvidence +
+              '\n\nCompare every available candidate. Identify genuine agreement and disagreement; do not treat agreement as proof. Critique each against the task-specific rubric, resolve errors, and produce one corrected final answer. Re-run important calculations with codeExecution. For decision problems, calculate break-even thresholds and compare expected loss, worst case, and regret only when the inputs permit. For writing tasks, preserve the requested purpose and voice. For factual tasks, separate verified facts from uncertainty. Do not expose hidden chain-of-thought; provide a concise, auditable explanation of methods, evidence, assumptions, and conclusions.' }] },
           ],
           config: {
-            systemInstruction: baseInstruction + '\\n\\nDAVIS OMEGA CRITIC AND REVISION PASS: Be skeptical, task-aware, and evidence-based. Correct errors rather than merely blending candidate answers.',
+            systemInstruction: baseInstruction + '\n\nDAVIS OMEGA CRITIC AND REVISION PASS: Be skeptical, task-aware, and evidence-based. Correct errors rather than merely blending candidate answers.',
             tools: [{ codeExecution: {} }],
             temperature: 0.1,
           },
@@ -374,7 +374,7 @@ app.post('/api/chat', async (req, res) => {
             { role: 'model' as const, parts: [{ text: reviewed }] },
             { role: 'user' as const, parts: [{ text: 'DAVIS OMEGA INDEPENDENT JUDGE\nTask-specific rubric: ' + rubricText +
               '\nAnswer key: ' + answerKeyText +
-              '\nCandidate agreement: ' + (candidates.length === 2 && candidates[0] && candidates[1] ? 'Two independent candidates were generated; assess whether they materially agree.' : 'Only one usable candidate was generated.') +
+              '\nCandidate agreement: ' + (usableCandidates.length === 2 ? 'Two independent candidates were generated; assess whether they materially agree.' : 'Only one usable candidate was generated.') +
               '\nReturn strict JSON only: {"score":0-10,"verdict":"...","strengths":["..."],"errors":["..."],"missing":["..."],"confidence":0-1,"abstain":true|false,"agreement":"...","calculations_verified":true|false,"decision_supported":true|false}. Grade the corrected answer, not its style. If it cannot be verified, lower confidence and recommend abstention or conditional conclusions. Never claim independent verification proves correctness.' }] },
           ],
           config: {
@@ -399,17 +399,17 @@ app.post('/api/chat', async (req, res) => {
         const safeScore = validJudge ? Math.max(0, Math.min(10, Number(judge.score))) : null;
         const safeConfidence = validJudge ? Math.max(0, Math.min(1, Number(judge.confidence))) : null;
         const finalText = validJudge
-          ? reviewed + '\\n\\n---\\n### Davis Omega assessment\\n' +
-            '**Review score:** ' + safeScore + '/10\\n' +
-            '**Verdict:** ' + judge.verdict + '\\n' +
-            (Array.isArray(judge.errors) && judge.errors.length ? '**Issues identified:**\\n' + judge.errors.filter((x: unknown) => typeof x === 'string').map((x: string) => '- ' + x).join('\\n') + '\\n' : '') +
-            (Array.isArray(judge.missing) && judge.missing.length ? '**Missing information:**\\n' + judge.missing.filter((x: unknown) => typeof x === 'string').map((x: string) => '- ' + x).join('\\n') + '\\n' : '') +
-            '**Judge confidence:** ' + safeConfidence + '  \\n' +
-            '**Candidate agreement:** ' + String(judge.agreement || 'not reported') + '  \\n' +
-            '**Calculations verified:** ' + String(judge.calculations_verified === true) + '  \\n' +
+          ? reviewed + '\n\n---\n### Davis Omega assessment\n' +
+            '**Review score:** ' + safeScore + '/10\n' +
+            '**Verdict:** ' + judge.verdict + '\n' +
+            (Array.isArray(judge.errors) && judge.errors.length ? '**Issues identified:**\n' + judge.errors.filter((x: unknown) => typeof x === 'string').map((x: string) => '- ' + x).join('\n') + '\n' : '') +
+            (Array.isArray(judge.missing) && judge.missing.length ? '**Missing information:**\n' + judge.missing.filter((x: unknown) => typeof x === 'string').map((x: string) => '- ' + x).join('\n') + '\n' : '') +
+            '**Judge confidence:** ' + safeConfidence + '  \n' +
+            '**Candidate agreement:** ' + String(judge.agreement || 'not reported') + '  \n' +
+            '**Calculations verified:** ' + String(judge.calculations_verified === true) + '  \n' +
             '**Decision supported:** ' + String(judge.decision_supported === true) +
-            (judge.abstain === true ? '\\n\\n**Caution:** The judge recommends abstaining from a definitive conclusion.' : '')
-          : reviewed + '\\n\\n---\\n*The assessment step did not return valid structured results. The answer is not independently scored.*';
+            (judge.abstain === true ? '\n\n**Caution:** The judge recommends abstaining from a definitive conclusion.' : '')
+          : reviewed + '\n\n---\n*The assessment step did not return valid structured results. The answer is not independently scored.*';
         res.write('data: ' + JSON.stringify({ text: finalText, verification: { enabled: true, passes: 3 + usableCandidates.length, omega: true, universalPipeline: true, candidateCount: usableCandidates.length, judgeIncluded: Boolean(validJudge), webSearchAttempted: plan.needs_web_search === true } }) + '\\n\\n');
         res.write('data: [DONE]\n\n');
         res.end();
