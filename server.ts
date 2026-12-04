@@ -367,7 +367,9 @@ app.post('/api/chat', async (req, res) => {
         const answerKeyText = typeof omegaAnswerKey === 'string' && omegaAnswerKey.trim()
           ? omegaAnswerKey.trim()
           : 'No authoritative answer key supplied. Do not invent one; grade only what can be verified.';
-        const judgeResponse = await ai.models.generateContent({
+        let judgeResponse: any = null;
+        try {
+          judgeResponse = await ai.models.generateContent({
           model: modelToUse,
           contents: [
             ...formattedContents,
@@ -382,8 +384,11 @@ app.post('/api/chat', async (req, res) => {
             temperature: 0.0,
             responseMimeType: 'application/json',
           },
-        });
-        const judgeText = (judgeResponse.text || '').trim();
+          });
+        } catch (judgeError: any) {
+          console.warn('Davis Omega assessment unavailable; preserving reviewed answer:', judgeError?.message || judgeError);
+        }
+        const judgeText = (judgeResponse?.text || '').trim();
         let judge: any = null;
         try { judge = JSON.parse(judgeText); } catch {
           const first = judgeText.indexOf('{');
