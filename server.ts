@@ -321,24 +321,37 @@ app.post('/api/chat', async (req, res) => {
           return (result.text || '').trim();
         };
 
-        const candidates = await Promise.all([
+        // One failed candidate must not discard a successful independent solution.
+        const candidateResults = await Promise.allSettled([
           solveIndependently(0.15, 'Candidate A: prioritize rigorous correctness and explicit assumptions.'),
           solveIndependently(0.35, 'Candidate B: independently explore alternative interpretations, edge cases, and failure modes.'),
         ]);
-        const usableCandidates = candidates.filter((candidate) => candidate.length > 0);
-        if (usableCandidates.length === 0) throw new Error('Universal reasoning produced no solution candidates.');
+        const candidates = candidateResults.map((result) =>
+          result.status === 'fulfilled' ? result.value : ''
+        );
+        const usableCandidates = candidates
+          .map((answer, index) => ({ label: index === 0 ? 'A' : 'B', answer }))
+          .filter((candidate) => candidate.answer.length > 0);
+        if (usableCandidates.length === 0) {
+          const failed = candidateResults.find((result) => result.status === 'rejected');
+          throw new Error(failed && failed.status === 'rejected'
+            ? 'Both independent reasoning candidates failed: ' + String(failed.reason?.message || failed.reason)
+            : 'Universal reasoning produced no solution candidates.');
+        }
 
+        const candidateEvidence = usableCandidates
+          .map((candidate) => 'INDEPENDENT CANDIDATE ' + candidate.label + ':\\n' + candidate.answer)
+          .join('\\n\\n');
         const reviewedResponse = await ai.models.generateContent({
           model: modelToUse,
           contents: [
             ...formattedContents,
             { role: 'user' as const, parts: [{ text: planContext +
-              '\n\nINDEPENDENT CANDIDATE A:\n' + (candidates[0] || '(empty)') +
-              '\n\nINDEPENDENT CANDIDATE B:\n' + (candidates[1] || '(empty)') +
-              '\n\nNow compare the candidates. Identify genuine agreement and disagreement; do not treat agreement as proof. Critique both against the task-specific rubric, resolve errors, and produce one corrected final answer. Re-run important calculations with codeExecution. For decision problems, calculate break-even thresholds and compare expected loss, worst case, and regret only when the inputs permit. For writing tasks, preserve the requested purpose and voice. For factual tasks, separate verified facts from uncertainty. Do not expose hidden chain-of-thought; provide a concise, auditable explanation of methods, evidence, assumptions, and conclusions.' }] },
+              '\\n\\n' + candidateEvidence +
+              '\\n\\nCompare every available candidate. Identify genuine agreement and disagreement; do not treat agreement as proof. Critique each against the task-specific rubric, resolve errors, and produce one corrected final answer. Re-run important calculations with codeExecution. For decision problems, calculate break-even thresholds and compare expected loss, worst case, and regret only when the inputs permit. For writing tasks, preserve the requested purpose and voice. For factual tasks, separate verified facts from uncertainty. Do not expose hidden chain-of-thought; provide a concise, auditable explanation of methods, evidence, assumptions, and conclusions.' }] },
           ],
           config: {
-            systemInstruction: baseInstruction + '\n\nDAVIS OMEGA CRITIC AND REVISION PASS: Be skeptical, task-aware, and evidence-based. Correct the candidates rather than merely blending them.',
+            systemInstruction: baseInstruction + '\\n\\nDAVIS OMEGA CRITIC AND REVISION PASS: Be skeptical, task-aware, and evidence-based. Correct errors rather than merely blending candidate answers.',
             tools: [{ codeExecution: {} }],
             temperature: 0.1,
           },
@@ -372,20 +385,32 @@ app.post('/api/chat', async (req, res) => {
         });
         const judgeText = (judgeResponse.text || '').trim();
         let judge: any = null;
-        try { judge = JSON.parse(judgeText); } catch {}
-        const finalText = judge
-          ? reviewed + '\n\n---\n### Davis Omega independent assessment\n' +
-            '**Score:** ' + String(judge.score) + '/10\n' +
-            '**Verdict:** ' + String(judge.verdict || 'No verdict supplied') + '\n' +
-            (Array.isArray(judge.errors) && judge.errors.length ? '**Issues identified:**\n' + judge.errors.map((x: string) => '- ' + x).join('\n') + '\n' : '') +
-            (Array.isArray(judge.missing) && judge.missing.length ? '**Missing information:**\n' + judge.missing.map((x: string) => '- ' + x).join('\n') + '\n' : '') +
-            '**Confidence:** ' + String(judge.confidence ?? 'not supplied') + '  \n' +
-            '**Independent candidate agreement:** ' + String(judge.agreement || 'not reported') + '  \n' +
-            '**Calculations verified:** ' + String(judge.calculations_verified) + '  \n' +
-            '**Decision supported:** ' + String(judge.decision_supported) +
-            (judge.abstain === true ? '\n\n**Caution:** The judge recommends abstaining from a definitive conclusion.' : '')
-          : reviewed + '\n\n---\n*Davis Omega judge could not return valid structured scoring; the answer is not independently scored.*';
-        res.write('data: ' + JSON.stringify({ text: finalText, verification: { enabled: true, passes: 5, omega: true, universalPipeline: true, judgeIncluded: Boolean(judge), webSearchAttempted: plan.needs_web_search === true } }) + '\n\n');
+        try { judge = JSON.parse(judgeText); } catch {
+          const first = judgeText.indexOf('{');
+          const last = judgeText.lastIndexOf('}');
+          if (first >= 0 && last > first) {
+            try { judge = JSON.parse(judgeText.slice(first, last + 1)); } catch {}
+          }
+        }
+        const validJudge = judge && typeof judge === 'object'
+          && Number.isFinite(Number(judge.score))
+          && Number.isFinite(Number(judge.confidence))
+          && typeof judge.verdict === 'string';
+        const safeScore = validJudge ? Math.max(0, Math.min(10, Number(judge.score))) : null;
+        const safeConfidence = validJudge ? Math.max(0, Math.min(1, Number(judge.confidence))) : null;
+        const finalText = validJudge
+          ? reviewed + '\\n\\n---\\n### Davis Omega assessment\\n' +
+            '**Review score:** ' + safeScore + '/10\\n' +
+            '**Verdict:** ' + judge.verdict + '\\n' +
+            (Array.isArray(judge.errors) && judge.errors.length ? '**Issues identified:**\\n' + judge.errors.filter((x: unknown) => typeof x === 'string').map((x: string) => '- ' + x).join('\\n') + '\\n' : '') +
+            (Array.isArray(judge.missing) && judge.missing.length ? '**Missing information:**\\n' + judge.missing.filter((x: unknown) => typeof x === 'string').map((x: string) => '- ' + x).join('\\n') + '\\n' : '') +
+            '**Judge confidence:** ' + safeConfidence + '  \\n' +
+            '**Candidate agreement:** ' + String(judge.agreement || 'not reported') + '  \\n' +
+            '**Calculations verified:** ' + String(judge.calculations_verified === true) + '  \\n' +
+            '**Decision supported:** ' + String(judge.decision_supported === true) +
+            (judge.abstain === true ? '\\n\\n**Caution:** The judge recommends abstaining from a definitive conclusion.' : '')
+          : reviewed + '\\n\\n---\\n*The assessment step did not return valid structured results. The answer is not independently scored.*';
+        res.write('data: ' + JSON.stringify({ text: finalText, verification: { enabled: true, passes: 3 + usableCandidates.length, omega: true, universalPipeline: true, candidateCount: usableCandidates.length, judgeIncluded: Boolean(validJudge), webSearchAttempted: plan.needs_web_search === true } }) + '\\n\\n');
         res.write('data: [DONE]\n\n');
         res.end();
         streamedAnyChunk = true;
